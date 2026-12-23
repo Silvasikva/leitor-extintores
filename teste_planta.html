@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Teste - planta e rastro</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 10px; background: #f4f4f4; color: #222; }
+  h1 { font-size: 1.1rem; margin: 4px 0 8px; }
+  .row { display: flex; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
+  button { padding: 8px 12px; font-size: 0.95rem; border: 0; border-radius: 6px; background: #1a5fb4; color: #fff; }
+  button.sec { background: #777; }
+  #area { position: relative; width: 100%; overflow: auto; background: #fff; border: 1px solid #ccc; border-radius: 6px; touch-action: pan-x pan-y pinch-zoom; }
+  #wrap { position: relative; display: inline-block; min-width: 100%; }
+  #planta { display: block; width: 100%; height: auto; user-select: none; -webkit-user-drag: none; }
+  #svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+  .marcador { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: #0a7d2c; border: 2px solid #fff; box-shadow: 0 0 3px #0008; pointer-events: auto; }
+  .marcador span { position: absolute; left: 18px; top: -4px; background: #fff; padding: 1px 4px; border-radius: 4px; font-size: 12px; white-space: nowrap; box-shadow: 0 0 2px #0006; }
+  #info { font-size: 0.9rem; color: #444; margin-top: 6px; min-height: 1.2em; }
+</style>
+</head>
+<body>
+<h1>Teste: planta e rastro</h1>
+
+<div class="row">
+  <button id="btnDesfazer" class="sec">Desfazer último</button>
+  <button id="btnLimpar" class="sec">Limpar</button>
+  <label class="row" style="margin:0">
+    <button type="button" onclick="document.getElementById('arquivo').click()">Carregar outra imagem</button>
+    <input id="arquivo" type="file" accept="image/*" style="display:none">
+  </label>
+</div>
+
+<div id="area">
+  <div id="wrap">
+    <img id="planta" src="planta_referencia.png" alt="Planta">
+    <svg id="svg" xmlns="http://www.w3.org/2000/svg"></svg>
+  </div>
+</div>
+<div id="info">Toque na planta para marcar um ponto. Os pontos são ligados na ordem em que foram marcados.</div>
+
+<script>
+const img = document.getElementById('planta');
+const wrap = document.getElementById('wrap');
+const svg = document.getElementById('svg');
+const info = document.getElementById('info');
+
+let pontos = []; // {x, y} em porcentagem da imagem
+
+function desenharTudo() {
+  // remove marcadores antigos
+  wrap.querySelectorAll('.marcador').forEach(m => m.remove());
+  // linha do rastro
+  svg.innerHTML = '';
+  if (pontos.length > 1) {
+    const linha = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    linha.setAttribute('points', pontos.map(p => `${p.x}%,${p.y}%`).join(' '));
+    linha.setAttribute('fill', 'none');
+    linha.setAttribute('stroke', '#0a7d2c');
+    linha.setAttribute('stroke-width', '3');
+    linha.setAttribute('stroke-dasharray', '6 4');
+    svg.appendChild(linha);
+  }
+  pontos.forEach((p, i) => {
+    const m = document.createElement('div');
+    m.className = 'marcador';
+    m.style.left = p.x + '%';
+    m.style.top = p.y + '%';
+    m.innerHTML = `<span>${i + 1}</span>`;
+    m.addEventListener('click', ev => {
+      ev.stopPropagation();
+      info.textContent = `Ponto ${i + 1}: x ${p.x.toFixed(1)}%, y ${p.y.toFixed(1)}%`;
+    });
+    wrap.appendChild(m);
+  });
+}
+
+img.addEventListener('click', ev => {
+  const r = img.getBoundingClientRect();
+  const x = ((ev.clientX - r.left) / r.width) * 100;
+  const y = ((ev.clientY - r.top) / r.height) * 100;
+  pontos.push({ x, y });
+  info.textContent = `Ponto ${pontos.length} marcado (x ${x.toFixed(1)}%, y ${y.toFixed(1)}%).`;
+  desenharTudo();
+});
+
+document.getElementById('btnDesfazer').addEventListener('click', () => {
+  pontos.pop();
+  desenharTudo();
+  info.textContent = `Pontos restantes: ${pontos.length}.`;
+});
+
+document.getElementById('btnLimpar').addEventListener('click', () => {
+  pontos = [];
+  desenharTudo();
+  info.textContent = 'Pontos apagados.';
+});
+
+document.getElementById('arquivo').addEventListener('change', ev => {
+  const f = ev.target.files[0];
+  if (!f) return;
+  img.src = URL.createObjectURL(f);
+  pontos = [];
+  desenharTudo();
+  info.textContent = `Imagem carregada: ${f.name}. Pontos foram zerados.`;
+});
+</script>
+</body>
+</html>
