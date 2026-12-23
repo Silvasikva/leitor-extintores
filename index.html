@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Leitor de extintores - Etapa A</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 12px; background: #f4f4f4; color: #222; }
+  h1 { font-size: 1.2rem; margin: 4px 0 12px; }
+  #video { width: 100%; max-height: 50vh; background: #000; border-radius: 8px; }
+  .row { display: flex; gap: 8px; margin: 10px 0; }
+  input, select { flex: 1; padding: 10px; font-size: 1rem; border: 1px solid #aaa; border-radius: 6px; box-sizing: border-box; width: 100%; }
+  label { display: block; margin-top: 10px; font-size: 0.95rem; }
+  button { padding: 10px 14px; font-size: 1rem; border: 0; border-radius: 6px; background: #1a5fb4; color: #fff; }
+  button.sec { background: #777; }
+  #painel { background: #fff; border-radius: 8px; padding: 12px; box-shadow: 0 1px 3px #0002; }
+  #painel p { margin: 6px 0; }
+  .ok { color: #1e7b34; font-weight: bold; }
+  .alerta { color: #b26a00; font-weight: bold; }
+  .vencido { color: #b00020; font-weight: bold; }
+  #status { font-size: 0.9rem; color: #555; min-height: 1.2em; margin-top: 6px; }
+  .erro { color: #b00020; font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<h1>Leitor de extintores</h1>
+
+<video id="video" playsinline muted></video>
+<div id="status">Aponte a câmera para o QR Code.</div>
+
+<div class="row">
+  <input id="manual" placeholder="Ou digite o ID do QR">
+  <button id="btnManual">Buscar</button>
+</div>
+
+<div id="painel">Nenhum extintor lido ainda.</div>
+
+<canvas id="canvas" style="display:none"></canvas>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
+<script>
+const CHAVE = 'extintores_v1';
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d', { willReadFrequently: true });
+const statusEl = document.getElementById('status');
+const painel = document.getElementById('painel');
+
+let lendo = true;
+let ultimoLido = null;
+let detector = null;
+
+function carregarBase() {
+  try { return JSON.parse(localStorage.getItem(CHAVE)) || {}; }
+  catch (e) { return {}; }
+}
+function salvarBase(base) {
+  localStorage.setItem(CHAVE, JSON.stringify(base));
+}
+
+function hojeZero() {
+  const h = new Date();
+  h.setHours(0, 0, 0, 0);
+  return h;
+}
+
+function diasAte(dataIso) {
+  if (!dataIso) return null;
+  return Math.round((new Date(dataIso + 'T00:00:00') - hojeZero()) / 86400000);
+}
+
+function situacao(dias) {
+  if (dias === null) return ['sem data', ''];
+  if (dias < 0) return [`VENCIDO há ${-dias} dias`, 'vencido'];
+  if (dias <= 30) return [`vence em ${dias} dias`, 'alerta'];
+  return [`válido (${dias} dias)`, 'ok'];
+}
+
+function formatarData(dataIso) {
+  return dataIso ? dataIso.split('-').reverse().join('/') : 'não informada';
+}
+
+function linhaVencimento(rotulo, dataIso) {
+  const [texto, classe] = situacao(diasAte(dataIso));
+  return `<p>${rotulo}: ${formatarData(dataIso)} - <span class="${classe}">${texto}</span></p>`;
+}
+
+function mostrarFicha(id, r) {
+  painel.innerHTML = `
+    <p><strong>${id}</strong></p>
+    <p>Agente: ${r.tipo} ${r.capacidade} kg</p>
+    <p>Setor: ${r.setor}</p>
+    ${linhaVencimento('Recarga, vencimento', r.venc_recarga)}
+    ${linhaVencimento('Teste hidrostático, vencimento', r.venc_th)}
+    <p>Última recarga: ${formatarData(r.ultima_recarga)}</p>
+    <p>Atualizado em: ${new Date(r.atualizado_em).toLocaleString('pt-BR')}</p>
+    <div class="row"><button id="btnEditar" class="sec">Editar dados</button></div>
+  `;
+  document.getElementById('btnEditar').addEventListener('click', () => mostrarFormulario(id, r));
+}
+
+function mostrarFormulario(id, r = {}) {
+  lendo = false;
+  painel.innerHTML = `
+    <p><strong>Cadastro: ${id}</strong></p>
+    <label>Tipo do agente
+      <select id="f_tipo">
+        <option value="">Selecione</option>
+        <option value="ABC">ABC (pó)</option>
+        <option value="CO2">CO₂</option>
+        <option value="BC">BC (pó)</option>
+        <option value="Água">Água</option>
+        <option value="Espuma">Espuma</option>
+      </select>
+    </label>
+    <label>Capacidade (kg)
+      <input id="f_cap" type="number" step="0.1" min="0" value="${r.capacidade || ''}">
+    </label>
+    <label>Setor / local
+      <input id="f_setor" type="text" value="${r.setor || ''}" placeholder="Ex.: Corredor do centro cirúrgico">
+    </label>
+    <label>Data da última recarga
+      <input id="f_ult" type="date" value="${r.ultima_recarga || ''}">
+    </label>
+    <label>Vencimento do teste hidrostático
+      <input id="f_th" type="date" value="${r.venc_th || ''}">
+    </label>
+    <label>Vencimento da recarga
+      <input id="f_venc" type="date" value="${r.venc_recarga || ''}">
+    </label>
+    <p id="erroForm" class="erro"></p>
+    <div class="row">
+      <button id="btnSalvar">Salvar</button>
+      <button id="btnCancelar" class="sec">Cancelar</button>
+    </div>
+  `;
+  if (r.tipo) document.getElementById('f_tipo').value = r.tipo;
+
+  document.getElementById('btnCancelar').addEventListener('click', () => {
+    lendo = true;
+    ultimoLido = null;
+    painel.textContent = 'Cadastro cancelado.';
+  });
+
+  document.getElementById('btnSalvar').addEventListener('click', () => salvarFormulario(id));
+}
+
+function salvarFormulario(id) {
+  const erro = document.getElementById('erroForm');
+  const dados = {
+    tipo: document.getElementById('f_tipo').value,
+    capacidade: document.getElementById('f_cap').value,
+    setor: document.getElementById('f_setor').value.trim(),
+    ultima_recarga: document.getElementById('f_ult').value,
+    venc_th: document.getElementById('f_th').value,
+    venc_recarga: document.getElementById('f_venc').value,
+  };
+
+  if (!dados.tipo || !dados.capacidade || !dados.setor || !dados.venc_th) {
+    erro.textContent = 'Preencha tipo, capacidade, setor e vencimento do teste hidrostático.';
+    return;
+  }
+  erro.textContent = '';
+
+  const base = carregarBase();
+  const anterior = base[id] || {};
+  const registro = { ...anterior, ...dados, atualizado_em: new Date().toISOString() };
+
+  base[id] = registro;
+  salvarBase(base);
+
+  lendo = true;
+  ultimoLido = null;
+  mostrarFicha(id, registro);
+  statusEl.textContent = `${id} salvo neste celular.`;
+
+  capturarLocalizacao(id);
+}
+
+function capturarLocalizacao(id) {
+  if (!navigator.geolocation) return;
+  navigator.geolocation.getCurrentPosition(pos => {
+    const base = carregarBase();
+    if (!base[id]) return;
+    base[id].latitude = pos.coords.latitude;
+    base[id].longitude = pos.coords.longitude;
+    base[id].precisao_m = Math.round(pos.coords.accuracy);
+    salvarBase(base);
+    statusEl.textContent += ` Localização registrada (±${base[id].precisao_m} m).`;
+  }, () => {
+    statusEl.textContent += ' Localização não disponível.';
+  }, { enableHighAccuracy: true, timeout: 10000 });
+}
+
+function aoLerCodigo(texto) {
+  if (!lendo) return;
+  const id = texto.trim().toUpperCase();
+  if (id === ultimoLido) return;
+  ultimoLido = id;
+  setTimeout(() => { if (ultimoLido === id) ultimoLido = null; }, 3000);
+
+  const base = carregarBase();
+  statusEl.textContent = `Lido: ${id}`;
+  if (base[id]) {
+    mostrarFicha(id, base[id]);
+  } else {
+    mostrarFormulario(id);
+  }
+}
+
+async function iniciarCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment' }, audio: false
+    });
+    video.srcObject = stream;
+    await video.play();
+    if ('BarcodeDetector' in window) {
+      detector = new BarcodeDetector({ formats: ['qr_code'] });
+    }
+    statusEl.textContent = 'Câmera ativa. Aponte para o QR Code.';
+    requestAnimationFrame(loopLeitura);
+  } catch (e) {
+    statusEl.textContent = 'Câmera indisponível. Use o campo para digitar o ID. (' + e.name + ')';
+  }
+}
+
+async function loopLeitura() {
+  if (video.readyState >= 2 && lendo) {
+    try {
+      if (detector) {
+        const codigos = await detector.detect(video);
+        if (codigos.length) aoLerCodigo(codigos[0].rawValue);
+      } else if (typeof jsQR === 'function') {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const code = jsQR(img.data, img.width, img.height);
+        if (code) aoLerCodigo(code.data);
+      }
+    } catch (e) { /* quadro ruim: tenta de novo */ }
+  }
+  requestAnimationFrame(loopLeitura);
+}
+
+document.getElementById('btnManual').addEventListener('click', () => {
+  const v = document.getElementById('manual').value.trim();
+  if (v) { lendo = true; ultimoLido = null; aoLerCodigo(v); }
+});
+
+iniciarCamera();
+</script>
+</body>
+</html>
